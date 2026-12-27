@@ -167,6 +167,13 @@ def place_model(model, device, world):
         from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
         mesh = init_device_mesh(device.type, (world,))
         policy = MixedPrecisionPolicy(param_dtype=torch.bfloat16)
-        for block in (*model.transformer_blocks, *model.token_refiner.refiner_blocks):
+        blocks = (*model.transformer_blocks, *model.token_refiner.refiner_blocks)
+        replicated = set(model.parameters()).difference(
+            p for block in blocks for p in block.parameters()
+        )
+        for block in blocks:
             fully_shard(block, mesh=mesh, mp_policy=policy, reshard_after_forward=True)
+        # PyTorch 2.7 retains the root's full parameters after forward. Make
+        # the parent the root, so each child releases its gathered weights.
+        fully_shard(model, mesh=mesh, ignored_params=replicated)
     return model.to(device)

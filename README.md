@@ -103,16 +103,24 @@ python -m src.inference.encode_prompt --device cpu --out outputs/prompt.pt \
 
 Use `--frames 124` for a **5-second** clip or `--frames 345` for a **14-second** clip. Both use four denoising steps at 24 fps with 32 kHz stereo audio.
 
-The two-device entry point shards transformer blocks with FSDP2. Each rank first assembles the full backbone in host memory, so allow room for two CPU copies plus loading overhead. Rank zero writes the latents and decodes the MP4.
+FSDP2 shards the transformer blocks across devices. Each rank first loads a full CPU copy of the backbone. Allow enough host memory for all ranks plus loading overhead. Rank zero saves the latents and decodes the MP4.
 
 ```bash
-export ASCEND_RT_VISIBLE_DEVICES=0,1
+export OMP_NUM_THREADS=8
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export DIFFUSERS_ATTN_BACKEND=native CLOSE_MATMUL_K_SHIFT=1
-torchrun --standalone --nproc-per-node=2 infer.py \
+
+# 5 seconds on two Ascend NPUs
+ASCEND_RT_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 infer.py \
   --device npu --vdn checkpoints/vdn --weights checkpoints/see-attn \
   --prompt-cache outputs/prompt.pt --frames 124 --seed 723 \
   --save-latents outputs/fox.safetensors --out outputs/fox.mp4
+
+# 14 seconds on four Ascend NPUs
+ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 torchrun --standalone --nproc-per-node=4 infer.py \
+  --device npu --vdn checkpoints/vdn --weights checkpoints/see-attn \
+  --prompt-cache outputs/prompt.pt --frames 345 --seed 723 \
+  --save-latents outputs/fox-long.safetensors --out outputs/fox-long.mp4
 ```
 
 <details>
