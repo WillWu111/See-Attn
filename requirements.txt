@@ -1,0 +1,9 @@
+# Install PyTorch and its matching torchvision / accelerator runtime first.
+# OpenVDN's setup_diffusers.sh installs the patched Diffusers checkout.
+accelerate==1.14.0
+av==18.1.0
+einops==0.8.2
+huggingface-hub==1.31.0
+numpy==1.26.4
+safetensors==0.8.0
+transformers==5.15.0
