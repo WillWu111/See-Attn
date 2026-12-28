@@ -1,4 +1,4 @@
-"""Assemble the frozen H3 + folded Turbo + live SEE-Attn adapter exactly once."""
+"""Assemble H3 with Turbo first, then the merged or live SEE-Attn adapter."""
 import hashlib
 import json
 from contextlib import ExitStack
@@ -59,16 +59,19 @@ class StudentLinear(nn.Module):
 
 @torch.no_grad()
 def fold(base, a, b):
-    # All Turbo targets have alpha == rank. Round once per weight.
+    # Both released adapters have alpha == rank. Round once per merge.
     if (a.shape[1], b.shape[0], a.shape[0]) != (base.in_features, base.out_features, b.shape[1]):
         raise ValueError('LoRA projection shape mismatch')
     a = a.float()
     for start in range(0, b.shape[0], 512):
         w = base.weight[start:start+512]
-        w.copy_(w.float() + b[start:start+len(w)].float() @ a)
+        merged = (w.float() + b[start:start+len(w)].float() @ a).to(w.dtype)
+        if not torch.isfinite(merged).all():
+            raise FloatingPointError('Nonfinite weight after LoRA merge')
+        w.copy_(merged)
 
 
-def load_pairs(model, path, name, expected):
+def load_pairs(model, path, name, expected, *, merge_student=True):
     with safe_open(str(path), framework='pt', device='cpu') as f:
         key_a, key_b = (f'.lora_{side}.{name}.weight' for side in 'AB')
         names = [key[:-len(key_a)] for key in f.keys() if key.endswith(key_a)]
@@ -82,8 +85,12 @@ def load_pairs(model, path, name, expected):
             if name == 'turbo':
                 fold(base, a, b)
             elif name == 'default' and a.shape[0] == 64:
-                parent, leaf = target.rsplit('.', 1)
-                setattr(model.get_submodule(parent), leaf, StudentLinear(base, a, b))
+                if merge_student:
+                    # Match the live adapter's factor precision before the FP32 merge.
+                    fold(base, a.to(base.weight), b.to(base.weight))
+                else:
+                    parent, leaf = target.rsplit('.', 1)
+                    setattr(model.get_submodule(parent), leaf, StudentLinear(base, a, b))
             else:
                 raise ValueError(f'Unexpected student rank or adapter at {target}')
 
@@ -108,7 +115,7 @@ def block_inputs(fn):
 
 
 @torch.no_grad()
-def load_model(vdn, weights):
+def load_model(vdn, weights, *, merge_student=True):
     from diffusers import MiniMaxH3Transformer3DModel
 
     vdn, weights = Path(vdn), Path(weights)
@@ -152,8 +159,11 @@ def load_model(vdn, weights):
             block.forward = block_inputs(block.forward)
         if loaded != set(index) or sum(len(f.keys()) for f in files.values()) != len(loaded):
             raise ValueError('Unexpected unused branch tensors')
+    # The student was trained on the already rounded Turbo backbone.
     load_pairs(model, vdn/TURBO_PATH, 'turbo', 363)
-    load_pairs(model, weights/'student_lora.safetensors', 'default', 208)
+    print('Merging student LoRA on CPU' if merge_student else 'Using live student LoRA', flush=True)
+    load_pairs(model, weights/'student_lora.safetensors', 'default', 208,
+               merge_student=merge_student)
     for block in model.token_refiner.refiner_blocks:
         block.attn.set_processor(RefinerProcessor())
     return model.eval().requires_grad_(False)

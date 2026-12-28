@@ -102,6 +102,16 @@ def _indices(rows, device):
     return torch.tensor(rows, device=device, dtype=torch.long)
 
 
+@lru_cache(maxsize=128)
+def head_indices(layer, groups, device):
+    """Cache both head lists per layer on the input device, after meta initialization.
+
+    Include the immutable partition in the key so loading another head map
+    in the same process cannot reuse stale indices.
+    """
+    return tuple(_indices(ids, device) for ids in groups)
+
+
 @lru_cache(maxsize=50)
 def temporal_plan(g, layer, device):
     cells, subsets = [], []
@@ -274,7 +284,7 @@ def hybrid(self, x, rotary_emb):
     g = geometry(layout)
     cells, temporal = temporal_plan(g, self.layer_id, x.device)
     spatial = spatial_plan(g, x.device)
-    groups = tuple(_indices(ids, x.device) for ids in self.groups)
+    groups = head_indices(self.layer_id, self.groups, x.device)
     q, k, v, raw = self._qkv(x, rotary_emb)
     soft = torch.zeros_like(q)
     for ids, plan in zip(groups, (temporal, spatial)):

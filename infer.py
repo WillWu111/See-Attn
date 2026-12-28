@@ -16,6 +16,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--vdn', required=True, type=Path, help='OpenVDN snapshot root')
     parser.add_argument('--weights', type=Path, help='SEE-Attn snapshot root')
+    parser.add_argument('--merge-student', action=argparse.BooleanOptionalAction, default=True,
+                        help='Merge the student LoRA on CPU before sampling (default: enabled)')
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--prompt-cache', type=Path, help='OpenVDN Qwen3-VL prompt .pt')
     source.add_argument('--decode-only', type=Path, help='Previously saved latent .safetensors')
@@ -60,7 +62,7 @@ def main():
             if args.device == 'npu':
                 torch.use_deterministic_algorithms(True)
             v, a = generate(args.vdn, args.weights, args.prompt_cache, device, world,
-                            args.seed, args.frames or 124)
+                            args.seed, args.frames or 124, merge_student=args.merge_student)
             if args.device == 'npu':
                 torch.use_deterministic_algorithms(False)
         if world > 1:

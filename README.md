@@ -78,7 +78,7 @@ hf download yunfengWu/See-Attn --local-dir checkpoints/see-attn
 modelscope download WillWu111/See-Attn --local-dir checkpoints/see-attn
 ```
 
-Keep all the downloaded files together. The [loader](see_attn/weights.py) folds the official Turbo adapter into the backbone once and applies the released student with its linear branch and head map. Verify both snapshots before sampling.
+Keep all the downloaded files together. The [loader](see_attn/weights.py) reads both adapters, the linear branch and the head map. Verify both snapshots before sampling.
 
 ```bash
 python verify.py --weights checkpoints/see-attn --vdn checkpoints/vdn
@@ -96,6 +96,10 @@ python -m src.inference.encode_prompt --device cpu --out outputs/prompt.pt \
 ### 4. Generate video and audio
 
 Use `--frames 124` for a **5-second** clip or `--frames 345` for a **14-second** clip. Both use four denoising steps at 24 fps with 32 kHz stereo audio.
+
+By default, the loader merges Turbo into the backbone first, then merges the student LoRA on the CPU before sharding. This removes the extra LoRA projections from every denoising step. Each layer also caches its temporal and spatial head indices on the device for reuse across steps.
+
+For the original separate student projections, add `--no-merge-student` to either sampling command. Turbo stays merged and the index cache stays active. BF16 rounding can change the generated output between the two modes, even with the same seed. Neither mode modifies checkpoint files.
 
 FSDP2 shards the transformer blocks across devices. Each rank first loads a full CPU copy of the backbone. Allow enough host memory for all ranks plus loading overhead. Rank zero saves the latents and decodes the MP4.
 
@@ -127,7 +131,7 @@ python infer.py --device npu --vdn checkpoints/vdn \
   --decode-only outputs/fox.safetensors --out outputs/fox-decoded.mp4
 ```
 
-The small numerical tests use PyTorch and safetensors. They compare the sparse implementation against explicit attention masks and check the layer shifts and LoRA composition.
+The CPU tests use PyTorch and safetensors. They compare attention against explicit masks and check the layer shifts, head index cache and both student LoRA modes.
 
 ```bash
 python -m unittest discover -s tests -v

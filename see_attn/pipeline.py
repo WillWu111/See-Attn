@@ -45,12 +45,13 @@ def load_prompt(path, device, frames):
 
 
 @torch.no_grad()
-def generate(vdn, weights, prompt, device, world, seed, frames):
+def generate(vdn, weights, prompt, device, world, seed, frames, *, merge_student=True):
     from src.training.t2va_batch import (
         initial_noise, few_step_sigmas, few_step_timesteps, euler_blend,
     )
 
-    model = place_model(load_model(vdn, weights), device, world)
+    model = load_model(vdn, weights, merge_student=merge_student)
+    model = place_model(model, device, world)
     packed = load_prompt(prompt, device, frames)
     for block in model.transformer_blocks:
         block.attn.layout = packed.layout
